@@ -1,0 +1,16 @@
+{
+  "name": "streamframe-media",
+  "main": "index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": {"enabled": false},
+  "vars": {
+    "STREAMFRAME_PLAYER_ORIGIN": "https://netflix-clone-beta-six.vercel.app",
+    "STREAMFRAME_DELIVERY_ORIGIN": "https://configure-before-deploy.invalid",
+    "HYPERDRIVE_CACHE_DISABLED": "false"
+  },
+  "r2_buckets": [{"binding":"MEDIA","bucket_name":"configure-private-bucket"}],
+  "hyperdrive": [{"binding":"HYPERDRIVE","id":"00000000000000000000000000000000"}]
+}
