@@ -70,3 +70,8 @@ service-account*.json
 .pg_service.conf
 pgpass.conf
 /data/supplier-packages/
+
+# Worker local credentials and generated configuration
+.wrangler/
+.dev.vars*
+workers/media/*.local.json
