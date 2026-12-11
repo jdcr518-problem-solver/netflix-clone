@@ -9,13 +9,14 @@ import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
 import {deliver,objectOrigin} from '../lib/media-delivery.ts';
 import {byteRange,r2Origin} from '../workers/media/r2.ts';
 import {validateHyperdrive,preflight} from '../workers/media/preflight.mjs';
+import {mediaTicketType} from '../lib/delivery/ticket.ts';
 const site='https://netflix-clone-beta-six.vercel.app';
 const config={origin:'https://media.example.invalid',secret:'fixture-only-'.repeat(4)};
 const group='1'.repeat(64),key=group+'/feature.mp4';
 const entry={id:'fixture',enabled:true,target:{namespace:'tmdb',type:'movie',tmdbId:42},url:objectOrigin+'/'+key,format:'mp4',
   supplierRelease:{audio:[],durationSeconds:600,rights:{startsAt:'2020-01-01T00:00:00.000Z',expiresAt:'2099-01-01T00:00:00.000Z',distribution:'free-on-demand',territories:'worldwide',hostEnforcement:'dates'}}};
 test('native workerd/R2: ranges, seeking, HLS, CORS, revocation and denied grants',async(t)=>{
-  const output=await build({entryPoints:['workers/media/test-entry.ts'],bundle:true,write:false,format:'esm',platform:'node',target:'es2022',external:['node:*']});
+  const output=await build({entryPoints:['workers/media/test-entry.ts'],bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',external:['node:*']});
   const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:output.outputFiles[0].text,compatibilityDate:'2026-11-01',compatibilityFlags:['nodejs_compat'],
     r2Buckets:['MEDIA'],bindings:{HYPERDRIVE:{connectionString:'local-fixture'},HYPERDRIVE_CACHE_DISABLED:'true',STREAMFRAME_DELIVERY_KEY:config.secret,STREAMFRAME_DELIVERY_ORIGIN:config.origin,STREAMFRAME_PLAYER_ORIGIN:site}}));
   try {
@@ -58,6 +59,39 @@ test('production Worker bundle loads in workerd and fails closed without approve
   const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:bundled,compatibilityDate:'2026-11-01',compatibilityFlags:['nodejs_compat']}));
   try {assert.equal((await mf.dispatchFetch(config.origin+'/v1/unsigned')).status,503);}
   finally {await mf.dispose();}
+});
+test('native workerd issues short B2 HLS tickets only for same-site requests with current grants',async()=>{
+  const output=await build({entryPoints:['workers/media/test-entry.ts'],bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',external:['node:*']});
+  const mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:output.outputFiles[0].text,
+    compatibilityDate:'2026-11-01',compatibilityFlags:['nodejs_compat'],
+    r2Buckets:['MEDIA'],bindings:{HYPERDRIVE:{connectionString:'local-fixture'},HYPERDRIVE_CACHE_DISABLED:'true',
+      STREAMFRAME_DELIVERY_KEY:config.secret,STREAMFRAME_DELIVERY_ORIGIN:config.origin,STREAMFRAME_PLAYER_ORIGIN:site,
+      STREAMFRAME_B2_REGION:'us-east-005',STREAMFRAME_B2_BUCKET:'test-bucket',
+      STREAMFRAME_B2_KEY_ID:'test-key-id',STREAMFRAME_B2_APPLICATION_KEY:'test-key-value'}}));
+  try {
+    const bucket=await mf.getR2Bucket('MEDIA');
+    const hls={...entry,format:'hls',url:objectOrigin+'/'+group+'/main.m3u8'};
+    await bucket.put('__fixture_record',JSON.stringify(hls));
+    const segment=new URL('segment.ts',deliver(hls,undefined,config).url);
+    const request=(url,headers,method='GET')=>mf.dispatchFetch(url,{method,headers});
+    const ticket={Origin:site,Accept:mediaTicketType};
+    const response=await request(segment,ticket);
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('content-type'),mediaTicketType);
+    assert.equal(response.headers.get('cache-control'),'private, no-store');
+    const signed=new URL((await response.json()).url);
+    assert.equal(signed.origin,'https://s3.us-east-005.backblazeb2.com');
+    assert.equal(signed.pathname,`/test-bucket/${group}/segment.ts`);
+    assert.equal(signed.searchParams.get('X-Amz-Expires'),'15');
+    assert.match(signed.searchParams.get('X-Amz-Signature'),/^[a-f0-9]{64}$/);
+    for(const headers of [{Accept:mediaTicketType},{...ticket,Origin:'https://other.invalid'},{Origin:site}])
+      assert.equal((await request(segment,headers)).status,403);
+    assert.equal((await request(segment,ticket,'HEAD')).status,403);
+    assert.equal((await request(segment.href+'?extra=1',ticket)).status,403);
+    assert.equal((await request(segment,{...ticket,Range:'bytes=0-1,5-6'})).status,416);
+    await bucket.put('__fixture_record',JSON.stringify({...hls,enabled:false}));
+    assert.equal((await request(segment,ticket)).status,403);
+  } finally {await mf.dispose();}
 });
 test('R2 streaming propagates consumer cancellation and request abort without buffering',async()=>{
   for(const abort of [false,true]) {

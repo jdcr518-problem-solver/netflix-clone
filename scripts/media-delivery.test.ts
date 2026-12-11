@@ -80,6 +80,31 @@ test('playback API projection issues usable grants for each licensed source and 
   assert.equal(JSON.stringify([movies,tv]).includes(objectOrigin),false);
 });
 
+test('Backblaze ticket transport is projected only for packaged HLS',t=>{
+  const keys=['STREAMFRAME_DELIVERY_ORIGIN','STREAMFRAME_DELIVERY_KEY','STREAMFRAME_B2_REGION'];
+  const saved=keys.map(key=>process.env[key]);
+  t.after(()=>keys.forEach((key,index)=>{
+    const value=saved[index];
+    if(value===undefined) delete process.env[key]; else process.env[key]=value;
+  }));
+  process.env.STREAMFRAME_DELIVERY_ORIGIN=config.origin;
+  process.env.STREAMFRAME_DELIVERY_KEY=config.secret;
+  process.env.STREAMFRAME_B2_REGION='us-east-005';
+  const worldwide={...entry.supplierRelease!,rights:{...entry.supplierRelease!.rights,territories:'worldwide' as const}};
+  const catalog:RegistrySource[]=[
+    {...entry,supplierRelease:worldwide},
+    {...entry,id:'restricted'},
+    {...entry,id:'packaged-mp4',supplierRelease:worldwide,format:'mp4',url:base+'feature.mp4'},
+    {...entry,id:'existing',format:'hls',url:'https://existing.example/video.m3u8',subtitles:[]},
+  ];
+  const sources=resolvePlayback(catalog,'movie',42,'PK').sources;
+  assert.equal(sources.find(source=>source.id===entry.id)?.ticketStorageOrigin,'https://s3.us-east-005.backblazeb2.com');
+  assert.equal(sources.find(source=>source.id==='existing')?.id,'existing');
+  assert.equal(sources.find(source=>source.id==='existing')?.ticketStorageOrigin,undefined);
+  assert.equal(sources.some(source=>source.id==='packaged-mp4'),false);
+  assert.equal(sources.some(source=>source.id==='restricted'),false);
+});
+
 test('gateway forwards exact MP4 range to the private S3 origin and returns those bytes',async t=>{
   const client=new S3Client({region:'us-east-1'});t.after(()=>client.destroy());
   const bytes=Uint8Array.from([0,1,2,3,4,5,6,7,8,9]);
