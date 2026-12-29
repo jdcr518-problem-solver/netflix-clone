@@ -7,6 +7,7 @@ import {MediaSource,Episode} from '../types/playback';
 import {loadPlayback,preferredSource,unavailable} from '../lib/streaming';
 import {persistProgress,readProgress} from '../lib/playback-storage';
 import {nextEpisodeIndex,progressKey,seekPosition,selectableTracks} from '../lib/playback-controls';
+import {ticketRequests} from '../lib/delivery/ticket';
 import './player.css';
 const time=(n:number)=>!Number.isFinite(n)?'LIVE':`${Math.floor(n/3600)?Math.floor(n/3600)+':':''}${Math.floor(n/60)%60}:${String(Math.floor(n%60)).padStart(2,'0')}`;
 type NativeAudioTrack = {label:string; language:string; enabled:boolean};
@@ -110,11 +111,13 @@ export function VideoPlayer({item,onClose,source,sources,episodes=[],initialEpis
   setSeekPreview(undefined);
   if(!playable)return;
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
+  const segmentRequests = active.ticketStorageOrigin ? new AbortController() : undefined;
   let failed = false;
   const clearStall = () => { clearTimeout(stallTimer); stallTimer = undefined; };
   const stopLoading = (message:string) => {
     if (disposed || failed) return;
     failed = true;
+    segmentRequests?.abort();
     interruptedPosition.current = v.currentTime;
     if (v.readyState >= 2 && !v.seeking) save();
     // Detaching HLS may reset currentTime. Ignore the ensuing pause and cleanup for progress.
@@ -172,9 +175,11 @@ export function VideoPlayer({item,onClose,source,sources,episodes=[],initialEpis
   };
   v.addEventListener('loadedmetadata',resume,{once:true});
   if(active.format==='mp4')v.src=active.url!;
-  else if(active.format==='hls'&&!Hls.isSupported()&&v.canPlayType('application/vnd.apple.mpegurl'))v.src=active.url!;
+  else if(active.format==='hls'&&!active.ticketStorageOrigin&&!Hls.isSupported()&&v.canPlayType('application/vnd.apple.mpegurl'))v.src=active.url!;
   else if(active.format==='hls'&&Hls.isSupported()){
-   const h=new Hls();engine.current=h;h.loadSource(active.url!);h.attachMedia(v);
+   const h=new Hls(segmentRequests && active.ticketStorageOrigin ?
+     {xhrSetup:ticketRequests(active.url!,active.ticketStorageOrigin,segmentRequests.signal)} : undefined);
+   engine.current=h;h.loadSource(active.url!);h.attachMedia(v);
    const refreshAudio=()=>{const tracks=selectableTracks(h.audioTracks,active.audioTracks);setAudio(tracks);setAudioId(h.audioTrack);};
    h.on(Hls.Events.MANIFEST_PARSED,()=>{setLevels(h.levels.map(l=>({height:l.height,bitrate:l.bitrate})));refreshAudio();});
    h.on(Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
@@ -203,6 +208,7 @@ export function VideoPlayer({item,onClose,source,sources,episodes=[],initialEpis
   window.addEventListener('pagehide',flush);document.addEventListener('visibilitychange',flush);
   return () => {
     disposed = true;
+    segmentRequests?.abort();
     flush();
     clearStall();
     for (const [name, listener] of Object.entries(events)) v.removeEventListener(name,listener);
@@ -218,7 +224,7 @@ export function VideoPlayer({item,onClose,source,sources,episodes=[],initialEpis
     v.removeAttribute('src');
     v.load();
   };
- },[active.id,active.url,active.format,playable,attempt]);
+ },[active.id,active.url,active.format,active.ticketStorageOrigin,playable,attempt]);
  useEffect(()=>{const previous=document.body.style.overflow;document.body.style.overflow='hidden';const focus=document.activeElement as HTMLElement;root.current?.focus();setPip(!!document.pictureInPictureEnabled);const sync=()=>setFullscreen(!!document.fullscreenElement);document.addEventListener('fullscreenchange',sync);return()=>{document.body.style.overflow=previous;if(hide.current)clearTimeout(hide.current);document.removeEventListener('fullscreenchange',sync);focus?.focus();};},[]);
  useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();if(!document.fullscreenElement&&!nativeFullscreen.current)onClose();return;}if((e.target as HTMLElement).closest('input,select,textarea,button,a,[contenteditable="true"]'))return;const k=e.key.toLowerCase();if(![' ','arrowleft','arrowright','f','m'].includes(k))return;e.preventDefault();reveal();if(k===' ')play();if(k==='arrowleft')seek((video.current?.currentTime||0)-10);if(k==='arrowright')seek((video.current?.currentTime||0)+10);if(k==='f')void fs();if(k==='m'&&video.current)video.current.muted=!video.current.muted;};window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);});
  const selectSub=(i:number)=>{setSubtitles(i);const tracks=video.current?.querySelectorAll('track');tracks?.forEach((element,n)=>{element.track.mode=n===i?'showing':'disabled';});if(engine.current)engine.current.subtitleTrack=embeddedCaptions[i-active.subtitles.length]?.id ?? -1;};
