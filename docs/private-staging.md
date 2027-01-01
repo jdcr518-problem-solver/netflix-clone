@@ -1,5 +1,7 @@
 # Private staging readiness
 
+The initial pilot now uses the [Cloudflare Worker gateway](cloudflare-media-gateway.md) with private R2 and uncached Hyperdrive to Neon. The Node gateway placement below remains a fallback, not the initial deployment plan.
+
 ## Runtime placement
 
 | Runtime | Proposed host | Boundary to verify |

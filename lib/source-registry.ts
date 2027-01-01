@@ -1,9 +1,10 @@
 import 'server-only';
-import { deliver } from './media-delivery.ts';
+import { deliver, objectOrigin } from './media-delivery.ts';
+import { b2Origin } from './delivery/ticket.ts';
 import { readerRegistry } from './registry-runtime.ts';
 import { episodeSources, isReleaseEpisode, isReleaseMovieInCountry, movieSources, type RegistrySource } from './registry-schema.ts';
 import type { MediaItem } from '../types/movie';
-import type { PlaybackOptions } from '../types/playback';
+import type { MediaSource, PlaybackOptions } from '../types/playback';
 
 export { registryPath } from './registry-runtime.ts';
 
@@ -33,10 +34,18 @@ export async function playbackOptions(type: 'movie' | 'tv', id: number, country?
 }
 
 export function resolvePlayback(entries:RegistrySource[],type:'movie'|'tv',id:number,country?:string):PlaybackOptions {
-  entries=entries.flatMap(entry=>{const playable=deliver(entry,country);return playable?[playable]:[];});
+  const storage=b2Origin(process.env.STREAMFRAME_B2_REGION);
+  const ticketed=new Set<string>();
+  entries=entries.flatMap(entry=>{
+    const playable=deliver(entry,country);
+    if(!playable) return [];
+    if(storage && new URL(entry.url).origin===objectOrigin) ticketed.add(entry.id);
+    return [playable];
+  });
+  const transport=(source:MediaSource)=>ticketed.has(source.id)?{...source,ticketStorageOrigin:storage}:source;
   if (type === 'movie') {
     const released = entries.filter(entry=>entry.target.namespace==='tmdb' && entry.target.tmdbId===id && isReleaseMovieInCountry(entry,country));
-    const sources = movieSources(released, id);
+    const sources = movieSources(released, id).map(transport);
     return { availability: sources.length ? 'available' : 'unavailable', sources, episodes: [],artwork:released.find(entry=>entry.supplierRelease?.artwork)?.supplierRelease?.artwork };
   }
   const released=entries.filter(entry=>entry.target.namespace==='tmdb' && entry.target.tmdbId===id && isReleaseEpisode(entry,country));
@@ -48,7 +57,7 @@ export function resolvePlayback(entries:RegistrySource[],type:'movie'|'tv',id:nu
       duration:`${Math.round(supplierRelease.durationSeconds/60)} min`,nextEpisodeId:supplierRelease.nextEpisodeId});
   }
   const episodes = [...coordinates].map(([key, episode]) => {
-    const sources = episodeSources(released, id, episode.season, episode.number);
+    const sources = episodeSources(released, id, episode.season, episode.number).map(transport);
     return {...episode,id:key,source:sources[0],sources};
   }).sort((a,b) => a.season-b.season || a.number-b.number);
   return { availability: episodes.length ? 'available' : 'unavailable', sources: [], episodes,artwork:released.find(entry=>entry.supplierRelease?.artwork)?.supplierRelease?.artwork };

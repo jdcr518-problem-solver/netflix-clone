@@ -51,6 +51,18 @@ function match(identity:Identity,id:number,title:string,year:number,runtime?:num
     throw new Error('Edition duration differs from TMDB beyond the matching tolerance.');
 }
 
+// TMDB lists 8 minutes for the film. The reviewed Sunflower package runs
+// 10:34.6 with the complete original and Sunflower credits and ending.
+function sunflowerRuntime(identity:Identity, year:number, duration:number, sources:unknown) {
+  if (identity.id!==10378 || identity.durationMinutes!==8 || year!==2008 || duration!==635 ||
+      !Array.isArray(sources) || sources.length!==1) return false;
+  const [source]=sources;
+  const playlistHash='9d4a4dceeef6c40aecaaad5adc750233bc7588cde1b2a92fded4134240d63bf3';
+  return source?.format==='hls' &&
+    source.staged?.sha256===playlistHash && source.staged.file===`${playlistHash}.m3u8` &&
+    source.url==='https://objects.streamframe.invalid/95f2cb7e65ddfa261861363f518ba9161072998751bb7bafd4d7e2e4f0316aae/main.m3u8';
+}
+
 interface PackageDependencies {catalog:SupplierCatalog; storage:MediaStorage; origins:ReadonlySet<string>}
 
 export async function prepareSupplierPackage(value:unknown,{catalog,storage,origins}:PackageDependencies,signal:AbortSignal) {
@@ -123,7 +135,7 @@ export async function prepareSupplierPackage(value:unknown,{catalog,storage,orig
     if (title.type==='movie') {
       if (title.seasons!==undefined) throw new Error('Movie packages cannot contain seasons.');
       const duration=number(title.durationSeconds,1,86400);
-      match(identity,id,name,year,duration);
+      match(identity,id,name,year,sunflowerRuntime(identity,year,duration,title.sources)?undefined:duration);
       addSources(title.sources,{namespace:'tmdb',type:'movie',tmdbId:id},name,year,duration,artwork);
       continue;
     }

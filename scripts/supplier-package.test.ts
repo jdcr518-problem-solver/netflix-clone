@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { importSupplierPackage, type SupplierCatalog } from '../lib/importer/supplier-package.ts';
+import { importSupplierPackage, prepareSupplierPackage, type SupplierCatalog } from '../lib/importer/supplier-package.ts';
 import { externalAndStagedStorage, validateVodPlaylist, validateWebVtt, type MediaStorage } from '../lib/importer/supplier-media.ts';
 import { permitsPlayback, trustedCountry } from '../lib/package-rights.ts';
 import { nextEpisodeIndex,progressKey,seekPosition,selectableTracks } from '../lib/playback-controls.ts';
@@ -42,6 +42,24 @@ const catalog:SupplierCatalog={
 const storage:MediaStorage={verifyVideo:async()=>{},readSubtitle:async()=> 'WEBVTT\n\n02:59:40.000 --> 02:59:50.000\nSynthetic subtitle cue.'};
 const dependencies={catalog,storage,origins:new Set([origin])};
 const signal=()=>AbortSignal.timeout(10000);
+
+test('only the exact reviewed Sunflower HLS and playlist can exceed TMDB runtime tolerance',async()=>{
+  const hash='9d4a4dceeef6c40aecaaad5adc750233bc7588cde1b2a92fded4134240d63bf3';
+  const objects='https://objects.streamframe.invalid';
+  const sunflower={...source('sunflower','hls'),
+    url:`${objects}/95f2cb7e65ddfa261861363f518ba9161072998751bb7bafd4d7e2e4f0316aae/main.m3u8`,
+    staged:{file:`${hash}.m3u8`,sha256:hash}};
+  const title={type:'movie',tmdbId:10378,title:'Big Buck Bunny',year:2008,durationSeconds:635,sources:[sunflower]};
+  const deps={...dependencies,origins:new Set([objects,origin]),catalog:{
+    ...catalog,title:async()=>({id:10378,names:['Big Buck Bunny'],year:2008,durationMinutes:8}),
+  }};
+  const prepare=(movie:typeof title)=>prepareSupplierPackage({...manifest,titles:[movie]},deps,signal());
+  assert.equal((await prepare(title)).length,1);
+  await assert.rejects(prepare({...title,sources:[{...sunflower,url:`${objects}/${digest}/main.m3u8`}]}),/duration differs/);
+  await assert.rejects(prepare({...title,sources:[{...sunflower,staged:{file:`${digest}.m3u8`,sha256:digest}}]}),/duration differs/);
+  await assert.rejects(prepare({...title,title:'Other movie'}),/does not match/);
+  await assert.rejects(prepare({...title,sources:[{...sunflower,review:{...review,hostControlsVerified:false}}]}),/must be reviewed/);
+});
 
 test('dry-run and atomic supplier import of a simulated three-hour film and two complete seasons',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'streamframe-package-'));

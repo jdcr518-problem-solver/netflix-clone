@@ -61,3 +61,5 @@ Private production worker, gateway, and emergency procedures are documented in [
 [Private staging configuration, probes and pilot acceptance](docs/private-staging.md)
 
 [Vercel private beta setup and service limitations](docs/vercel-private-beta.md)
+
+[Cloudflare Worker, private R2 and Neon pilot](docs/cloudflare-media-gateway.md)

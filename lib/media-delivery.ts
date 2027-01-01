@@ -1,5 +1,6 @@
 import {createHash,createHmac, timingSafeEqual} from 'node:crypto';
 import {isReleaseEpisode,isReleaseMovieInCountry,type RegistrySource} from './registry-schema.ts';
+import {b2Origin} from './delivery/ticket.ts';
 
 // A reserved DNS name lets the registry keep stable, non-secret object references.
 export const objectOrigin='https://objects.streamframe.invalid';
@@ -34,6 +35,8 @@ export function deliver(entry:RegistrySource,country?:string,config=deliveryConf
     return entry; // Existing external edition has its own reviewed hosting controls.
   }
   try {
+    const region=process.env.STREAMFRAME_B2_REGION;
+    if(region && (!b2Origin(region) || entry.format!=='hls' || entry.supplierRelease?.rights.territories!=='worldwide')) return;
     const path=packagePath.exec(locator.pathname);
     const release=entry.supplierRelease;
     if(entry.target.namespace!=='tmdb' || !configured(config) || !release || !path || locator.origin!==objectOrigin) return;
